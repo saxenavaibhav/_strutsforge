@@ -1,0 +1,15 @@
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.strutsforge.MigrateStruts1ToSpringBoot4
+displayName: Migrate Struts 1 to Spring Boot 4 (deterministic baseline)
+description: >
+  Deterministic, zero-AI migration from Struts 1 to Spring Boot 4.0 with
+  Jakarta EE 11. Composes Jakarta namespace migration → custom Struts transforms.
+  Spring Boot 4.0 is set at scaffold generation time (Story 1.8); UpgradeSpringBoot_4_0
+  is omitted because it destroys an already-SB4 scaffold. Ambiguous cases emitted as gaps.
+recipeList:
+  - org.openrewrite.java.migrate.jakarta.JavaxMigrationToJakarta
+  - com.strutsforge.recipes.StrutsActionToController
+  - com.strutsforge.recipes.StrutsConfigToRouting
+  - com.strutsforge.recipes.ActionFormToPojo
+  - com.strutsforge.recipes.MessageResourcesToSource

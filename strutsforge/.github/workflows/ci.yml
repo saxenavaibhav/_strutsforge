@@ -1,0 +1,261 @@
+# CI — Golden-diff & Recipe Tests
+#
+# Primary CI path for the StrutsForge deterministic contract (architecture.md NFR-1).
+#
+# Jobs (run in dependency order):
+#   recipe-tests      Build recipe JAR + run all JUnit 5 RewriteTests (Gradle)
+#   orchestrator-tests Run all Python pytest tests
+#   golden-diff       Publish recipe JAR to Maven local, run strutsforge run --no-ai
+#                     TWICE on the sample fixture, assert byte-identical output
+#
+# The golden-diff job is the primary CI gate. It fails if:
+#   - strutsforge run --no-ai exits non-zero (compile failure, cluster failure,
+#     or completeness violation)
+#   - scripts/golden_diff.py detects any byte-level difference between run1 and run2
+#
+# See Story 5.3 for full design decisions and exclusion rationale.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags-ignore: ["*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Job 1: Build recipe JAR and run all JUnit 5 RewriteTests
+# ──────────────────────────────────────────────────────────────────────────────
+jobs:
+  recipe-tests:
+    name: Recipe Tests (Gradle / JUnit 5)
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs="-Xmx2048m -XX:+HeapDumpOnOutOfMemoryError"'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          # nebula-release (used by the OpenRewrite build plugins) traverses the
+          # git history to determine the snapshot version number. A shallow clone
+          # (fetch-depth: 1) causes it to emit an error. Full history is required.
+          fetch-depth: 0
+
+      - name: Set up Java 21 (temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (with build-cache)
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Build recipes and run all RewriteTests
+        working-directory: strutsforge-recipes
+        run: ./gradlew build --console=plain --stacktrace
+        # `build` lifecycle includes: compileJava → processResources → jar →
+        # compileTestJava → processTestResources → testClasses → test → check.
+        # All RewriteTest JUnit 5 tests execute here.
+
+      - name: Publish recipe test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recipe-test-results
+          path: strutsforge-recipes/build/reports/tests/
+          retention-days: 7
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Job 2: Python orchestrator unit and integration tests
+  # ──────────────────────────────────────────────────────────────────────────
+  orchestrator-tests:
+    name: Orchestrator Tests (pytest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install Python dependencies (including dev group for pytest)
+        run: uv sync
+
+      - name: Run pytest
+        run: uv run pytest tests/ -v --tb=short
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Job 3: Golden-diff — the determinism gate
+  #
+  # Runs strutsforge run --no-ai TWICE on independent copies of the fixture
+  # app and asserts byte-identical output. Also serves as the integration
+  # smoke test for the full deterministic pipeline.
+  # ──────────────────────────────────────────────────────────────────────────
+  golden-diff:
+    name: Golden-diff (determinism gate)
+    runs-on: ubuntu-latest
+    needs: [recipe-tests, orchestrator-tests]
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs="-Xmx2048m -XX:+HeapDumpOnOutOfMemoryError"'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          # publishToMavenLocal triggers nebula-release version resolution,
+          # which needs full git history (same reason as recipe-tests job).
+          fetch-depth: 0
+
+      - name: Set up Java 21 (temurin) with Maven local repo cache
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          # Cache the Maven local repo (~/.m2/repository) so that Spring Boot 4
+          # and OpenRewrite dependencies do not re-download on every run.
+          # The cache key includes the recipes pom.xml (stable file with pinned versions).
+          cache: maven
+          cache-dependency-path: strutsforge-recipes/pom.xml
+
+      - name: Set up Gradle (with build-cache)
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: uv sync
+
+      - name: Configure git user for pipeline commit-per-cluster
+        # PipelineRunner calls git_ops.commit_cluster() which runs `git commit`.
+        # Without a configured user.email and user.name, git commit fails with:
+        #   "Please tell me who you are. Run git config --global user.email ..."
+        # This is a CI-only concern; local developers typically have this set.
+        run: |
+          git config --global user.email "ci@strutsforge.dev"
+          git config --global user.name "StrutsForge CI"
+
+      - name: Verify toolchain (doctor preflight debug aid)
+        # Prints JDK, Maven, and git versions before the pipeline runs them.
+        # If the doctor preflight fails inside strutsforge run, this output
+        # helps diagnose which tool is missing or at the wrong version.
+        # doctor.py checks: JDK >= 21, Maven (any version), git (any version), Python.
+        run: |
+          java -version
+          mvn --version
+          git --version
+          python --version
+
+      - name: Publish recipe JAR to Maven local repo
+        # CRITICAL: maven.py::run_rewrite() resolves the recipe JAR from ~/.m2/
+        # using -Drewrite.recipeArtifactCoordinates=com.strutsforge:strutsforge-recipes:0.1.0-SNAPSHOT
+        # Maven DOES NOT accept a raw file path. The JAR must be installed to
+        # ~/.m2/repository/com/strutsforge/strutsforge-recipes/0.1.0-SNAPSHOT/
+        # BEFORE strutsforge run is invoked. build_recipe_jar() only runs
+        # `./gradlew build` which builds but does NOT install to Maven local repo.
+        # publishToMavenLocal handles both building and installing.
+        working-directory: strutsforge-recipes
+        run: ./gradlew publishToMavenLocal --console=plain --stacktrace
+
+      - name: Verify recipe JAR is in Maven local repo
+        run: |
+          find ~/.m2/repository/com/strutsforge/strutsforge-recipes/ \
+            -name "*.jar" -not -name "*sources*" -not -name "*javadoc*" \
+            | head -5
+          # Fail loudly if the JAR is missing rather than letting the pipeline
+          # emit a cryptic Maven dependency resolution error.
+          JAR_COUNT=$(find ~/.m2/repository/com/strutsforge/strutsforge-recipes/ \
+            -name "strutsforge-recipes-*.jar" \
+            -not -name "*sources*" \
+            -not -name "*javadoc*" | wc -l)
+          if [ "$JAR_COUNT" -eq 0 ]; then
+            echo "ERROR: recipe JAR not found in ~/.m2 after publishToMavenLocal"
+            exit 1
+          fi
+          echo "OK: found $JAR_COUNT recipe JAR(s)"
+
+      # ── Run 1 ──────────────────────────────────────────────────────────────
+      - name: Copy fixture app for run 1
+        # Use a COPY (not symlink) so that the pipeline can write
+        # .strutsforge/manifest.sqlite into the fixture dir without
+        # contaminating the checked-out source tree or affecting run 2.
+        run: cp -r tests/fixtures/sample-struts1-app /tmp/fixture-run1
+
+      - name: Run 1 — strutsforge run --no-ai
+        # The pipeline writes manifest.sqlite to /tmp/fixture-run1/.strutsforge/
+        # The migrated Spring Boot project is written to /tmp/run1-out/
+        # Exit code 0 = success (all auto-migrated + mvn compile passed)
+        # Exit code 1 = gaps or compile failure → CI fails here
+        # Exit code 2 = toolchain error (JDK/Maven/git missing) → CI fails here
+        run: |
+          uv run strutsforge run /tmp/fixture-run1 \
+            --no-ai \
+            --output-dir /tmp/run1-out
+
+      # ── Run 2 ──────────────────────────────────────────────────────────────
+      - name: Copy fixture app for run 2
+        run: cp -r tests/fixtures/sample-struts1-app /tmp/fixture-run2
+
+      - name: Run 2 — strutsforge run --no-ai
+        run: |
+          uv run strutsforge run /tmp/fixture-run2 \
+            --no-ai \
+            --output-dir /tmp/run2-out
+
+      # ── Golden-diff assertion ───────────────────────────────────────────────
+      - name: Assert golden-diff (byte-identical source output)
+        # Compares /tmp/run1-out vs /tmp/run2-out.
+        # Excludes: .git/ (commit timestamps), target/ (class file timestamps),
+        # manifest.sqlite, *.log, *.pyc, __pycache__/.
+        # Exits 0 if all compared files are byte-identical; exits 1 otherwise.
+        run: python scripts/golden_diff.py /tmp/run1-out /tmp/run2-out
+
+      # ── Debugging artifacts (uploaded only on failure) ─────────────────────
+      - name: Upload run1 output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diff-run1-output
+          path: /tmp/run1-out/
+          # Exclude .git and target to keep the artifact small and inspectable.
+          exclude-hidden: false
+          retention-days: 3
+
+      - name: Upload run2 output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diff-run2-output
+          path: /tmp/run2-out/
+          exclude-hidden: false
+          retention-days: 3
+
+      - name: Upload run1 manifest on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diff-run1-manifest
+          path: /tmp/fixture-run1/.strutsforge/
+          retention-days: 3
+
+      - name: Upload run2 manifest on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diff-run2-manifest
+          path: /tmp/fixture-run2/.strutsforge/
+          retention-days: 3

@@ -1,0 +1,62 @@
+# Sprint Status
+# generated: 2026-06-13
+# project: struts-migration
+# project_key: STRUTSFORGE
+# tracking_system: file-system
+# story_location: "_bmad-output/implementation-artifacts"
+
+generated: 2026-06-13
+last_updated: 2026-06-15  # 1-20 implemented: scaffold pom source-dep passthrough + all-clusters-failed abort
+project: struts-migration
+project_key: STRUTSFORGE
+tracking_system: file-system
+story_location: "_bmad-output/implementation-artifacts"
+
+development_status:
+  epic-1: in-progress
+  1-1-project-cli-skeleton: done
+  1-2-environment-preflight-doctor: done
+  1-3-codebase-inventory-classification-sqlite-manifest: done
+  1-4-action-cluster-planning-resumable-runs: done
+  1-5-openrewrite-engine-adapter-jakarta-spring-boot-4-baseline: review  # AC1 resolved by 1-12: rewrite-migrate-java + rewrite-spring deps added, plugin 6.23.0, 7 Java files transformed e2e
+  1-6-custom-recipe-action-controller-config-routing: review  # unit-tested; end-to-end AC satisfied by 1-12 (StrutsActionToController, StrutsConfigToRouting working)
+  1-7-custom-recipe-actionform-pojo-forwards-messages: review  # unit-tested; end-to-end AC satisfied by 1-12 (ActionFormToPojo, MessageResourcesToSource working)
+  1-8-spring-boot-4-war-scaffolding: done
+  1-9-transactional-mutation-compile-verify-end-to-end-run-no-ai: review  # changed_files guard added by 1-13; noop detection now fails loud
+  1-10-fix-action-controller-indirect-inheritance: review  # fix correct; end-to-end observable — SecuredAction gap correctly identified in StrutsGapTable
+  1-11-fix-scan-classifier-indirect-action-inheritance: review  # fix correct; indirect-Action inheritance classification confirmed working end-to-end
+  1-12-fix-recipe-engine-classpath-rewrite-spring-migrate-java: review  # classpath fixed; Java25Parser fixed via direct AST construction; 7 Java files changed in struts-va
+  1-13-runner-fail-loud-on-noop-rewrite: review  # changed_files guard + recipe validation error detection; 7 new tests; no regressions
+  1-14-classifier-indirect-form-inheritance-fix: review  # regex fix for ActionForm indirect inheritance
+  1-15-jar-selector-exclude-sources-javadoc: review  # filter -sources/-javadoc from jar glob
+  1-16-deterministic-struts-residue-verify-gate: review  # gate --no-ai on residual org.apache.struts.*; fail loud with open-gap count instead of masked-green-then-71-error crash (from complex-struts1 investigation)
+  1-17-classifier-custom-struts-extension-points: review  # RequestProcessor + PlugIn detection wired; 11 new fixture tests; AC1-5 satisfied; zero regressions
+  1-18-manifest-rescan-defreeze-stale-state: review  # --fresh reset + pipeline_stale_manifest_reuse warning; 8 new tests; zero regressions
+  1-19-i18n-migration-coverage-assertion-verify-gate: review  # verify gate fails if source MessageResources bundle has no messages.properties+MessageSource counterpart (source-vs-output coverage investigation, 2026-06-14); sequence after 1-16
+  1-20-scaffold-pom-source-dep-passthrough: review  # pom.xml.j2 reads source pom deps → output pom compiles → OpenRewrite runs; + all-clusters-failed abort gate (complex-struts1-app investigation 2026-06-15)
+  epic-1-retrospective: optional  # deferred until 1-12..1-18 close
+
+  epic-2: in-progress
+  2-1-jsp-tag-mapping-engine-jakarta-namespace-rewrite: review
+  2-2-struts-tag-transforms-gap-marking: review
+  2-3-boot-smoke-jsp-render-verification-tiers: review
+  epic-2-retrospective: optional
+
+  epic-3: in-progress
+  3-1-versioned-gaps-json-exporter: review
+  3-2-completeness-invariant-catch-all-reconciliation: review
+  3-3-coverage-report: review
+  epic-3-retrospective: optional
+
+  epic-4: in-progress
+  4-1-playbook-agent-wrapper-generation: review
+  4-2-ai-repair-loop-status-transitions: review
+  4-3-dual-agent-validation: review
+  4-4-gap-closing-playbooks-validation-tiles-i18n: review  # SKILL.md playbooks so Copilot/Claude Code can close VALIDATION/TILES/MESSAGE gaps (source-vs-output coverage investigation, 2026-06-14)
+  epic-4-retrospective: optional
+
+  epic-5: in-progress
+  5-1-characterization-fixture-capture-replay: review
+  5-2-full-tiered-verification-integration-failure-attribution: review
+  5-3-golden-diff-recipe-test-ci-pipeline: review
+  epic-5-retrospective: optional

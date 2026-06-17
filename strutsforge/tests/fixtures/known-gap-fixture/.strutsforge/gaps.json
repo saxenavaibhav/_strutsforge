@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1.0.0",
+  "gaps": [
+    {
+      "id": "GAP-JSP-TAG-0001",
+      "artifactType": "JSP_TAG",
+      "sourceFile": "WEB-INF/jsp/login.jsp",
+      "lineRange": [14, 14],
+      "strutsSnippet": "<logic:forward name=\"success\"/>",
+      "suggestedSpringTarget": "<%-- Remove: this forward is handled by the controller return value --%>",
+      "instructions": "Replace <logic:forward name=\"success\"/> with a Spring MVC redirect or remove it — the controller's return value drives navigation.",
+      "status": "gap-open",
+      "attempts": 0
+    }
+  ]
+}
